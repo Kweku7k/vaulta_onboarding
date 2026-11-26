@@ -1711,7 +1711,10 @@
   (function () {
     'use strict';
 
-    var API_BASE = 'https://backend.vaulta.digital';
+    // Sandbox and staging hosts talk to the sandbox backend; everything else to production.
+    var API_BASE = /(^|[.-])(sandbox|staging)([.-]|$)/.test(window.location.hostname)
+      ? 'https://sandbox.vaulta.digital'
+      : 'https://backend.vaulta.digital';
     // Public reCAPTCHA v3 site key; the matching secret lives on the backend.
     var RECAPTCHA_SITE_KEY = '6LcCL-YtAAAAAFfpu9_hzQPkupsUbXHiL6-NZ_GE';
     var TOTAL_STAGES = 11;
