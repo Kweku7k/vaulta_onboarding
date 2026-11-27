@@ -2094,7 +2094,8 @@
     }
 
     // The backend says where files go: "firebase" (browser upload with the
-    // Firebase SDK) or "spaces" (post the file to the backend, which stores it).
+    // Firebase SDK) or "spaces" (browser PUT straight to the bucket with a
+    // signed link from the backend; the file never passes through our servers).
     var storageConfigPromise = null;
     function loadStorageConfig() {
       if (!storageConfigPromise) {
@@ -2110,15 +2111,23 @@
       return storageConfigPromise;
     }
 
-    async function uploadViaBackend(docKey, file) {
-      var body = new FormData();
-      body.append('reference_id', state.referenceId);
-      body.append('field', docKey);
-      body.append('file', file);
-      var response = await fetch(API_BASE + '/api/v2/onboarding/documents/upload', { method: 'POST', body: body });
-      var payload = parsePayload(await response.json());
-      if (!response.ok) throw new Error(payload.detail || 'Upload failed.');
-      return payload.url;
+    async function uploadToSpaces(docKey, file) {
+      var response = await fetch(API_BASE + '/api/v2/onboarding/documents/upload-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reference_id: state.referenceId,
+          field: docKey,
+          filename: file.name,
+          content_type: file.type,
+          size: file.size
+        })
+      });
+      var link = parsePayload(await response.json());
+      if (!response.ok) throw new Error(link.detail || 'Could not start the upload.');
+      var put = await fetch(link.upload_url, { method: link.method || 'PUT', headers: link.headers || {}, body: file });
+      if (!put.ok) throw new Error('Upload failed (' + put.status + '). Please try again.');
+      return link.url;
     }
 
     async function ensureFirebaseReady() {
@@ -2202,17 +2211,9 @@
 
           try {
             var storageConfig = await loadStorageConfig();
-            if (storageConfig.storage_provider === 'spaces') {
-              // Stored and saved in one step by the backend
-              var savedUrl = await uploadViaBackend(docKey, file);
-              state.pendingDocuments[docKey] = savedUrl;
-              state.documents[docKey] = savedUrl;
-              setDropzonePreview(dropzone, savedUrl, file.name, formatBytes(file.size) + ' - Saved', true);
-              showToast('Uploaded and saved ' + file.name + '.', 'success');
-              updateDocumentState();
-              return;
-            }
-            var url = await uploadToFirebase(file, makeStoragePath(docKey, file.name));
+            var url = storageConfig.storage_provider === 'spaces'
+              ? await uploadToSpaces(docKey, file)
+              : await uploadToFirebase(file, makeStoragePath(docKey, file.name));
             state.pendingDocuments[docKey] = url;
             setDropzonePreview(dropzone, url, file.name, formatBytes(file.size) + ' - Uploaded, saving URL...', false);
 
