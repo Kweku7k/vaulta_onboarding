@@ -1141,7 +1141,7 @@
             Welcome to Vaulta Onboarding. You are onboarding to Vaulta’s institutional tokenization and settlement infrastructure, enabling seamless movement between fiat and digital asset networks. This process ensures compliance with global AML/CFT standards and allows us to activate your account securely.
           </p>
           <!-- <p class="required-note">
-            <strong>Note:</strong> Fields marked <span class="required">*</span> are required. Files are uploaded to Firebase first, then saved to onboarding.
+            <strong>Note:</strong> Fields marked <span class="required">*</span> are required. Files are uploaded to secure storage first, then saved to onboarding.
           </p> -->
 
           <section class="reference-banner" aria-label="Resume onboarding">
@@ -2093,14 +2093,37 @@
       updateProgress();
     }
 
+    // The backend says where files go: "firebase" (browser upload with the
+    // Firebase SDK) or "spaces" (post the file to the backend, which stores it).
+    var storageConfigPromise = null;
+    function loadStorageConfig() {
+      if (!storageConfigPromise) {
+        storageConfigPromise = fetch(API_BASE + '/api/v2/onboarding/firebase-config').then(async function (response) {
+          var payload = parsePayload(await response.json());
+          if (!response.ok) throw new Error(payload.detail || 'Failed to load storage config.');
+          return payload;
+        }).catch(function (err) {
+          storageConfigPromise = null;
+          throw err;
+        });
+      }
+      return storageConfigPromise;
+    }
+
+    async function uploadViaBackend(docKey, file) {
+      var body = new FormData();
+      body.append('reference_id', state.referenceId);
+      body.append('field', docKey);
+      body.append('file', file);
+      var response = await fetch(API_BASE + '/api/v2/onboarding/documents/upload', { method: 'POST', body: body });
+      var payload = parsePayload(await response.json());
+      if (!response.ok) throw new Error(payload.detail || 'Upload failed.');
+      return payload.url;
+    }
+
     async function ensureFirebaseReady() {
       if (firebaseReady) return;
-      var response = await fetch(API_BASE + '/api/v2/onboarding/firebase-config');
-      var data = await response.json();
-      var payload = parsePayload(data);
-      if (!response.ok) {
-        throw new Error(payload.detail || 'Failed to load Firebase config.');
-      }
+      var payload = await loadStorageConfig();
 
       state.firebaseConfig = {
         apiKey: payload.apiKey || payload.api_key,
@@ -2178,6 +2201,17 @@
           updateProgress();
 
           try {
+            var storageConfig = await loadStorageConfig();
+            if (storageConfig.storage_provider === 'spaces') {
+              // Stored and saved in one step by the backend
+              var savedUrl = await uploadViaBackend(docKey, file);
+              state.pendingDocuments[docKey] = savedUrl;
+              state.documents[docKey] = savedUrl;
+              setDropzonePreview(dropzone, savedUrl, file.name, formatBytes(file.size) + ' - Saved', true);
+              showToast('Uploaded and saved ' + file.name + '.', 'success');
+              updateDocumentState();
+              return;
+            }
             var url = await uploadToFirebase(file, makeStoragePath(docKey, file.name));
             state.pendingDocuments[docKey] = url;
             setDropzonePreview(dropzone, url, file.name, formatBytes(file.size) + ' - Uploaded, saving URL...', false);
